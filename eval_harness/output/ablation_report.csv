@@ -1,0 +1,3 @@
+model,overall_precision,overall_recall,innocent_cluster_false_positive_rate,cgnat_hub_false_positive_rate,ring_tight_burst_recall,ring_staggered_recall
+structural_only,0.6097560975609756,0.9615384615384616,0.4838709677419355,0.14285714285714285,1.0,0.875
+full_feature,0.9259259259259259,0.9615384615384616,0.06451612903225806,0.0,1.0,0.875
