@@ -6,9 +6,31 @@ Detects fraud rings that farm first-transaction referral / cashback payouts on a
 
 Rings spin up batches of accounts, each does one qualifying transaction, then the cashback is pulled out over UPI. Once that payout leaves, the money is gone. This is not marketing spend.
 
+```mermaid
+flowchart LR
+    A[synthetic accounts] --> B[one qualifying txn]
+    B --> C[cashback claimed]
+    C --> D[UPI withdraw]
+    D --> E[money left the rail]
+```
+
 ## Data
 
 Four populations, same fields, split by group so a ring/cluster/hub never straddles train / val / held-out.
+
+```mermaid
+flowchart TB
+    subgraph pop [four populations]
+        I[independent users]
+        H[innocent clusters<br/>household / office]
+        C[CGNAT hubs<br/>shared ip_subnet only]
+        R[planted rings]
+    end
+    pop --> S[group-level split]
+    S --> T[train 60%]
+    S --> V[validation 20%]
+    S --> O[held-out 20%]
+```
 
 **Independent users.** Unique signals. Background noise. They don't form multi-account clusters.
 
@@ -19,6 +41,28 @@ Four populations, same fields, split by group so a ring/cluster/hub never stradd
 **Rings.** 3-12 accounts, sharing some but not all of the four identity signals. Most sign up in a tight burst. About a quarter stagger over days/weeks. One txn, fast claim, fast withdraw, then quiet.
 
 About 10% of innocent clusters and CGNAT hubs (`FAST_WITHDRAWING_CLUSTER_FRACTION` in `config.py`) copy ring claim/withdraw/dormancy *and* signup timing, whole cluster, not per account. Otherwise the medians never look like rings and the task is too easy. Size and how many signal types they share stay honest.
+
+```mermaid
+flowchart LR
+    subgraph ring [ring]
+        r1((a)) --- r2((b))
+        r1 --- r3((c))
+        r2 --- r3
+    end
+    subgraph house [innocent cluster]
+        h1((a)) --- h2((b))
+    end
+    subgraph cgnat [CGNAT hub]
+        c1((a)) --- c2((b))
+        c2 --- c3((c))
+        c3 --- c4((d))
+        c1 --- c3
+        c1 --- c4
+        c2 --- c4
+    end
+```
+
+Same graph builder for all three. Rings share a subset of signals. Households share 1-2. CGNAT is one IP, lots of unrelated people.
 
 ## Architecture
 
@@ -38,6 +82,20 @@ No LangGraph. The pipeline is a straight line. No agent loop to manage.
 
 **API.** `POST /evaluate` scores a batch and returns recommendations. It does not freeze anything. Decisions go to `audit_log.jsonl`.
 
+```mermaid
+flowchart LR
+    A[accounts + signals] --> B[identity graph]
+    B --> C[connected components]
+    C --> D[cluster features]
+    D --> E[full-feature model]
+    E --> F[model's own threshold]
+    F --> G{LangChain?}
+    G -->|ok| H[structured explanation]
+    G -->|fail| I[rule fallback]
+    H --> J[advisory API + audit log]
+    I --> J
+```
+
 ## Ablation
 
 From `eval_harness/output/ablation_report.csv`:
@@ -51,6 +109,14 @@ On all-negative slices we report FPR (precision isn't defined). On all-positive 
 
 Structural-only: innocent FPR 0.4838709677419355, CGNAT FPR 0.14285714285714285. Full-feature: innocent FPR 0.06451612903225806, CGNAT FPR 0.0. Same overall recall 0.9615384615384616.
 
+```mermaid
+flowchart TB
+    F[cluster features] --> S[structural only<br/>size density signal types]
+    F --> U[full feature<br/>+ signup withdraw dormancy]
+    S --> SR[held-out<br/>precision 0.61  recall 0.96<br/>innocent FPR 0.48  CGNAT FPR 0.14]
+    U --> UR[held-out<br/>precision 0.93  recall 0.96<br/>innocent FPR 0.06  CGNAT FPR 0.00]
+```
+
 ## PR curve
 
 ![PR Curve](eval_harness/output/pr_curve.png)
@@ -58,6 +124,13 @@ Structural-only: innocent FPR 0.4838709677419355, CGNAT FPR 0.14285714285714285.
 ## Why recall wins the threshold
 
 `REVIEW_COST_PER_CLUSTER` is 50.0. `AVERAGE_RING_PAYOUT_LOSS` is 5000.0. That's 100:1. Missing a ring costs a hundred reviews. So the sweep picks a low cut: structural_only 0.12 (val recall 1.0, precision 0.6122448979591837), full_feature 0.05 (val recall 0.9666666666666667, precision 0.8787878787878788).
+
+```mermaid
+flowchart LR
+    M[missed ring] -->|5000| L[real UPI loss]
+    F[false positive] -->|50| R[one review]
+    L -.->|100 to 1| F
+```
 
 ## What broke
 
@@ -69,6 +142,20 @@ Structural-only (threshold 0.1200) missed a different one, `comp_00025`, also st
 
 Both: one shared signal, signup spread over days, only partial dormancy. Staggered recall is 0.875 for both models. Tight-burst is 1.0. That's the known miss. Not hiding it.
 
+```mermaid
+flowchart LR
+    subgraph caught [caught]
+        TB[tight-burst recall 1.0]
+    end
+    subgraph miss [missed]
+        ST[staggered recall 0.875]
+        A[comp_00020 full-feature]
+        B[comp_00025 structural-only]
+        ST --- A
+        ST --- B
+    end
+```
+
 ## API smoke test
 
 `POST /evaluate` on 12 held-out accounts (7 from `ring_0005`, 5 from `innocent_0000`) returned 200. Audit log had per-cluster risk_score, primary_evidence, recommended_action. LangChain did not run. Stderr, twice:
@@ -77,6 +164,21 @@ Both: one shared signal, signup spread over days, only partial dormancy. Stagger
 explain_cluster path=rule_based fallback: OpenAIError: Missing credentials. Please pass an `api_key`, `workload_identity`, `admin_api_key`, or set the `OPENAI_API_KEY` or `OPENAI_ADMIN_KEY` environment variable.
 ```
 
+```mermaid
+sequenceDiagram
+    participant C as client
+    participant A as POST /evaluate
+    participant M as full-feature model
+    participant E as explainer
+    participant L as audit_log.jsonl
+    C->>A: 12 held-out accounts
+    A->>M: cluster features
+    M-->>A: risk scores
+    A->>E: explain_cluster
+    E-->>A: rule_based fallback
+    A->>L: per-cluster evidence
+    A-->>C: 200 advisory result
+```
 
 ## Repro
 
