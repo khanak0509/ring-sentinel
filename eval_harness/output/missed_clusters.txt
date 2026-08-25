@@ -1,0 +1,33 @@
+Missed held-out ring clusters
+
+=== full_feature ===
+threshold: 0.0500
+missed_ring_clusters: 1
+
+cluster_id: comp_00020
+ring_subtype: staggered
+cluster_size: 5
+edge_density: 1.000000
+signal_type_count: 1
+signup_time_spread_hours: 237.044444
+fraction_with_single_transaction: 0.600000
+median_hours_from_claim_to_withdrawal: 0.716944
+fraction_dormant_after_withdrawal: 0.600000
+risk_score: 0.005250
+threshold: 0.0500
+
+=== structural_only ===
+threshold: 0.1200
+missed_ring_clusters: 1
+
+cluster_id: comp_00025
+ring_subtype: staggered
+cluster_size: 6
+edge_density: 1.000000
+signal_type_count: 1
+signup_time_spread_hours: 340.606389
+fraction_with_single_transaction: 0.666667
+median_hours_from_claim_to_withdrawal: 0.644722
+fraction_dormant_after_withdrawal: 0.666667
+risk_score: 0.110650
+threshold: 0.1200
