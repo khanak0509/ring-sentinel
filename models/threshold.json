@@ -1,0 +1,24 @@
+{
+  "structural_only": {
+    "threshold": 0.12,
+    "precision": 0.6122448979591837,
+    "recall": 1.0,
+    "true_positives": 30,
+    "false_positives": 19,
+    "false_positive_cost": 950.0,
+    "recovered_value": 150000.0,
+    "net_value": 149050.0,
+    "total_flagged": 49
+  },
+  "full_feature": {
+    "threshold": 0.05,
+    "precision": 0.8787878787878788,
+    "recall": 0.9666666666666667,
+    "true_positives": 29,
+    "false_positives": 4,
+    "false_positive_cost": 200.0,
+    "recovered_value": 145000.0,
+    "net_value": 144800.0,
+    "total_flagged": 33
+  }
+}
