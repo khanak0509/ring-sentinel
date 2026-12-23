@@ -6,3 +6,5 @@ venv/
 *.egg-info/
 .DS_Store
 audit_log.jsonl
+.env
+.env.*

@@ -110,6 +110,7 @@ At zero cost, flagging everything is nearly as good. The model earns its place w
 - **CGNAT hubs.** Combined flags 26% of them, against 12% for full-feature. That is the main cost of the safety net.
 - **Staggered rings** are the weakest known slice, at 0.86 recall.
 - **Prevalence.** Rings are about 30% of clusters here. In production they would be much rarer, so precision would be lower.
+- **LLM wording** is limited by the prompt, not checked by code. Score and action can't be changed by the LLM, but a reviewer should treat the evidence text as a summary.
 - **Thresholds** come from one validation split per seed and would need regular re-tuning.
 
 ## API example
@@ -127,6 +128,16 @@ The household withdrew in 0.38 hours, so the one-line rule would have flagged it
 
 Each response includes `flagged_by` and `primary_evidence`. Decisions are appended to `audit_log.jsonl`.
 
+Evidence written by `gpt-4o-mini` for that ring, from a real run:
+
+```
+Cluster size is 3 accounts.
+Edge density is 1.000, indicating a fully connected network among accounts.
+All accounts share the same dominant signal type: device_fingerprint.
+All accounts have a multi signal edge fraction of 1.00, indicating complete overlap in signal types.
+All accounts have claimed cashback, with a fraction of 1.00.
+```
+
 ## Run it
 
 ```bash
@@ -138,7 +149,7 @@ uvicorn api.main:app --host 0.0.0.0 --port 8000
 
 `run_all.sh` takes under a minute on a laptop. It rebuilds the data, models and thresholds for seed 42, then runs the 10-seed evaluation (seeds 1-10). Design choices were made on seeds 101-104, not on the reported ones.
 
-Set `OPENAI_API_KEY` to get LLM explanations. Without it, the API uses the rule-based ones.
+LLM explanations are optional. Put `OPENAI_API_KEY=...` in a `.env` file (ignored by git) and add `--env-file .env` to the `uvicorn` command. Without a key, the API uses the rule-based explanations.
 
 Everything in this README comes from `eval_harness/output/`:
 
