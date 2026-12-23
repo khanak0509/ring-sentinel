@@ -1,0 +1,17 @@
+flowchart LR
+    subgraph ring [ring]
+        r1((a)) --- r2((b))
+        r1 --- r3((c))
+        r2 --- r3
+    end
+    subgraph house [innocent cluster]
+        h1((a)) --- h2((b))
+    end
+    subgraph cgnat [CGNAT hub]
+        c1((a)) --- c2((b))
+        c2 --- c3((c))
+        c3 --- c4((d))
+        c1 --- c3
+        c1 --- c4
+        c2 --- c4
+    end

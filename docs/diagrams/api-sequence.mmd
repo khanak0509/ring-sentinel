@@ -1,0 +1,13 @@
+sequenceDiagram
+    participant C as client
+    participant A as POST /evaluate
+    participant M as both models
+    participant E as explainer
+    participant L as audit_log.jsonl
+    C->>A: batch of accounts
+    A->>M: cluster features
+    M-->>A: risk scores
+    A->>E: explain_cluster
+    E-->>A: evidence and action
+    A->>L: per-cluster evidence
+    A-->>C: 200 advisory result

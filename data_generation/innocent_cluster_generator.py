@@ -1,7 +1,12 @@
 import numpy as np
 import pandas as pd
-from data_generation.identity_pool import IdentityPool, IDENTITY_SIGNALS
-from config import INNOCENT_CLUSTER_SIZE_RANGE, FAST_WITHDRAWING_CLUSTER_FRACTION
+from data_generation.identity_pool import IdentityPool, IDENTITY_SIGNALS, draw_legit_activity
+from config import (
+    FAST_WITHDRAWING_CLUSTER_FRACTION,
+    INNOCENT_CLUSTER_SIZE_RANGE,
+    JOINED_TOGETHER_CLUSTER_FRACTION,
+    LIGHT_USER_FRACTION,
+)
 from data_generation.ring_generator import (
     draw_ring_signup_subtype,
     draw_ring_signup_offset_hours,
@@ -26,11 +31,9 @@ def generate_innocent_clusters(
         shared_values = {sig: identity_pool.draw_shared(sig) for sig in shared_signals}
 
         is_fast_withdrawing = rng.random() < FAST_WITHDRAWING_CLUSTER_FRACTION
-        is_staggered_signup = False
-        cluster_signup_start = None
-        if is_fast_withdrawing:
-            is_staggered_signup = draw_ring_signup_subtype(rng)
-            cluster_signup_start = base_time + np.timedelta64(int(rng.uniform(0, 365) * 86400), "s")
+        joined_together = rng.random() < JOINED_TOGETHER_CLUSTER_FRACTION
+        is_staggered_signup = is_fast_withdrawing and draw_ring_signup_subtype(rng)
+        cluster_signup_start = base_time + np.timedelta64(int(rng.uniform(0, 365) * 86400), "s")
 
         for account_idx in range(cluster_size):
             account_id = f"{cluster_id}_acc_{account_idx:03d}"
@@ -45,6 +48,8 @@ def generate_innocent_clusters(
             if is_fast_withdrawing:
                 offset_hours = draw_ring_signup_offset_hours(rng, is_staggered_signup)
                 signup_ts = cluster_signup_start + np.timedelta64(int(offset_hours * 3600), "s")
+            elif joined_together:
+                signup_ts = cluster_signup_start + np.timedelta64(int(rng.uniform(0, 72) * 3600), "s")
             else:
                 offset_days = rng.uniform(0, 180)
                 signup_ts = base_time + np.timedelta64(int(offset_days * 86400), "s")
@@ -68,7 +73,7 @@ def generate_innocent_clusters(
                 else:
                     cashback_claimed = None
                     cashback_withdrawn = None
-                subsequent_activity = int(rng.integers(0, 50))
+                subsequent_activity = draw_legit_activity(rng, 50, LIGHT_USER_FRACTION)
 
             accounts.append({
                 "account_id": account_id,
@@ -86,6 +91,7 @@ def generate_innocent_clusters(
                 "hub_id": None,
                 "population_type": "innocent_cluster",
                 "ring_subtype": None,
+                "ring_tactics": None,
                 "is_ring_member": False,
             })
 

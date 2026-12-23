@@ -66,6 +66,7 @@ def _generate_independent_users(
             "hub_id": None,
             "population_type": "independent",
             "ring_subtype": None,
+            "ring_tactics": None,
             "is_ring_member": False,
         })
 
@@ -100,10 +101,12 @@ GROUND_TRUTH_COLUMNS = [
     "is_ring_member",
     "population_type",
     "ring_subtype",
+    "ring_tactics",
 ]
 
 
-def build_dataset(seed: int = DEFAULT_SEED, output_dir: str = "data"):
+def generate_splits(seed: int = DEFAULT_SEED) -> dict:
+    """Return {split_name: labeled accounts}; every group stays in one split."""
     rng = np.random.default_rng(seed)
     identity_pool = IdentityPool(rng)
 
@@ -122,26 +125,28 @@ def build_dataset(seed: int = DEFAULT_SEED, output_dir: str = "data"):
     train_end = int(n_groups * TRAIN_RATIO)
     val_end = int(n_groups * (TRAIN_RATIO + VALIDATION_RATIO))
 
-    train_groups = set(unique_groups[:train_end])
-    val_groups = set(unique_groups[train_end:val_end])
-    held_out_groups = set(unique_groups[val_end:])
+    split_groups = {
+        "train": set(unique_groups[:train_end]),
+        "validation": set(unique_groups[train_end:val_end]),
+        "held_out": set(unique_groups[val_end:]),
+    }
+    return {
+        name: full_df[full_df["group_key"].isin(groups)].reset_index(drop=True)
+        for name, groups in split_groups.items()
+    }
 
-    train_df = full_df[full_df["group_key"].isin(train_groups)]
-    val_df = full_df[full_df["group_key"].isin(val_groups)]
-    held_out_df = full_df[full_df["group_key"].isin(held_out_groups)]
 
+def build_dataset(seed: int = DEFAULT_SEED, output_dir: str = "data"):
+    splits = generate_splits(seed)
     out_path = Path(output_dir)
     out_path.mkdir(parents=True, exist_ok=True)
 
-    train_df[DATA_COLUMNS].to_csv(out_path / "train.csv", index=False)
-    val_df[DATA_COLUMNS].to_csv(out_path / "validation.csv", index=False)
-    held_out_df[DATA_COLUMNS].to_csv(out_path / "held_out.csv", index=False)
+    for name, split_df in splits.items():
+        split_df[DATA_COLUMNS].to_csv(out_path / f"{name}.csv", index=False)
+        split_df[GROUND_TRUTH_COLUMNS].to_csv(out_path / f"ground_truth_{name}.csv", index=False)
 
-    train_df[GROUND_TRUTH_COLUMNS].to_csv(out_path / "ground_truth_train.csv", index=False)
-    val_df[GROUND_TRUTH_COLUMNS].to_csv(out_path / "ground_truth_validation.csv", index=False)
-    held_out_df[GROUND_TRUTH_COLUMNS].to_csv(out_path / "ground_truth_held_out.csv", index=False)
-
-    print(f"Dataset built: {len(train_df)} train, {len(val_df)} validation, {len(held_out_df)} held-out accounts")
+    counts = ", ".join(f"{len(split_df)} {name}" for name, split_df in splits.items())
+    print(f"Dataset built: {counts} accounts")
     print(f"Output directory: {out_path.resolve()}")
 
 

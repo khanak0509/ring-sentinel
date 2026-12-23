@@ -7,21 +7,33 @@ import pandas as pd
 
 
 def _get_classifier(seed: int):
+    # small trees and strong regularization: there are only a few hundred training clusters
     try:
         from lightgbm import LGBMClassifier
         return LGBMClassifier(
-            n_estimators=200,
-            max_depth=5,
-            learning_rate=0.1,
+            n_estimators=150,
+            max_depth=4,
+            num_leaves=15,
+            learning_rate=0.05,
+            min_child_samples=10,
+            subsample=0.8,
+            subsample_freq=1,
+            colsample_bytree=0.8,
+            reg_lambda=1.0,
             random_state=seed,
+            deterministic=True,
+            force_row_wise=True,
+            n_jobs=1,
             verbose=-1,
         )
     except ImportError:
         from sklearn.ensemble import GradientBoostingClassifier
         return GradientBoostingClassifier(
-            n_estimators=200,
-            max_depth=5,
-            learning_rate=0.1,
+            n_estimators=150,
+            max_depth=4,
+            learning_rate=0.05,
+            min_samples_leaf=10,
+            subsample=0.8,
             random_state=seed,
         )
 

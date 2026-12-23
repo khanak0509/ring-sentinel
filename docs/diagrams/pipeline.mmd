@@ -1,0 +1,14 @@
+flowchart TB
+    A[accounts + signals] --> B[identity graph]
+    B --> C[connected components]
+    C --> D[cluster features]
+    D --> E[full-feature model<br/>own threshold]
+    D --> K[structural-only model<br/>own threshold]
+    E --> F{either one fires?}
+    K --> F
+    F -->|yes, flagged| G{LangChain?}
+    F -->|no| I
+    G -->|ok| H[structured explanation]
+    G -->|fail| I[rule-based explanation]
+    H --> J[advisory API + audit log]
+    I --> J

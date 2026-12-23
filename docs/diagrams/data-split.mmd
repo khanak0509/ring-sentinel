@@ -1,0 +1,11 @@
+flowchart TB
+    subgraph pop [four populations]
+        I[independent users]
+        H[innocent clusters<br/>household / office]
+        C[CGNAT hubs<br/>shared ip_subnet only]
+        R[planted rings]
+    end
+    pop --> S[group-level split]
+    S --> T[train 60%]
+    S --> V[validation 20%]
+    S --> O[held-out 20%]

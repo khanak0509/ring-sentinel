@@ -5,6 +5,12 @@ from typing import List, Dict, Set
 IDENTITY_SIGNALS = ["device_fingerprint", "ip_subnet", "bank_account_last4", "phone_prefix"]
 
 
+def draw_legit_activity(rng: np.random.Generator, upper: int, light_user_fraction: float) -> int:
+    if rng.random() < light_user_fraction:
+        return int(rng.integers(0, 3))
+    return int(rng.integers(0, upper))
+
+
 class IdentityPool:
 
     def __init__(self, rng: np.random.Generator, pool_sizes: Dict[str, int] = None):

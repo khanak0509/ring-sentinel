@@ -2,198 +2,157 @@
 
 Detects fraud rings that farm first-transaction referral / cashback payouts on a payments platform.
 
+- Links accounts that share identity signals, then scores each linked cluster.
+- Beats every baseline on net value in 10 out of 10 seeds, including a tuned one-line rule and "flag everything".
+- Still catches 72-77% of rings using a timing or activity trick it never saw in training. The behavioral model alone catches 0-11%.
+- Serves advisory results through an API with evidence for each flag.
+
+All data is synthetic. See [Limits](#limits).
+
 ## The loss
 
 Rings spin up batches of accounts, each does one qualifying transaction, then the cashback is pulled out over UPI. Once that payout leaves, the money is gone. This is not marketing spend.
 
-```mermaid
-flowchart LR
-    A[synthetic accounts] --> B[one qualifying txn]
-    B --> C[cashback claimed]
-    C --> D[UPI withdraw]
-    D --> E[money left the rail]
-```
+![How a ring turns synthetic accounts into a UPI withdrawal](docs/diagrams/payout-flow.png)
+
+## Results
+
+Means over 10 seeds. Each seed regenerates the data, retrains, picks thresholds on validation and scores a held-out set of about 190 clusters, roughly 60 of them rings.
+
+| detector | net value (₹) | recall | precision | false positives |
+|---|---|---|---|---|
+| withdraw under 1h (one-line rule) | 104k | 0.59 | 0.56 | 28.0 |
+| flag everything | 119k | 1.00 | 0.31 | 133.7 |
+| best single feature, tuned | 170k | 0.98 | 0.46 | 67.3 |
+| logistic regression | 178k | 0.94 | 0.60 | 36.6 |
+| structural-only model | 178k | 0.78 | 0.84 | 10.4 |
+| full-feature model | 203k | 0.96 | 0.89 | 7.3 |
+| **combined (what the API serves)** | **198k** | **0.96** | **0.79** | **15.9** |
+
+![Held-out net value for each detector across 10 seeds](eval_harness/output/net_value.png)
+
+### Why serve combined when full-feature scores higher?
+
+Because fraudsters change tactics. I hid one tactic at a time from training and validation, then measured recall on held-out rings that use it:
+
+| hidden tactic | full-feature | structural-only | combined |
+|---|---|---|---|
+| patient (waits days to withdraw) | 0.00 | 0.77 | 0.77 |
+| active (keeps transacting) | 0.11 | 0.72 | 0.72 |
+| bridged (real users mixed in) | 0.84 | 0.77 | 0.90 |
+
+The full-feature model learns timing and activity, which a ring can change for free. Sharing devices and bank accounts is harder to avoid. Flagging when either model fires costs about 3% of net value on known tactics and keeps most of the recall on new ones.
+
+### Precision and recall
+
+![Precision-recall curves on the held-out set](eval_harness/output/pr_curve.png)
 
 ## Data
 
 Four populations, same fields, split by group so a ring/cluster/hub never straddles train / val / held-out.
 
-```mermaid
-flowchart TB
-    subgraph pop [four populations]
-        I[independent users]
-        H[innocent clusters<br/>household / office]
-        C[CGNAT hubs<br/>shared ip_subnet only]
-        R[planted rings]
-    end
-    pop --> S[group-level split]
-    S --> T[train 60%]
-    S --> V[validation 20%]
-    S --> O[held-out 20%]
-```
+![Four populations split by group into train, validation and held-out](docs/diagrams/data-split.png)
 
-**Independent users.** Unique signals. Background noise. They don't form multi-account clusters.
+**Independent users.** Unique signals. Background noise. They don't form clusters.
 
-**Innocent clusters.** 2-6 accounts, household or shared office, sharing 1-2 signals. Signups are messy. Activity is mixed.
+**Innocent clusters.** 2-6 accounts, household or shared office, sharing 1-2 signals. About a third join within days of each other. 20% copy ring timing completely: burst signup, fast claim, fast withdraw, then quiet.
 
-**CGNAT hubs.** 6-50 accounts sharing only `ip_subnet`. Everything else is independent, like unrelated people on the same Indian mobile NAT block. Graph code treats them like anyone else, so you get one fat connected component from a single signal. That's the trap for a size-and-density model. They get their own eval slice; we don't dump them into the innocent-cluster FPR.
+**CGNAT hubs.** 6-50 unrelated accounts sharing only `ip_subnet`, like people on the same Indian mobile NAT block. They form one fat component from a single signal, which is a trap for a size-and-density model. 20% copy ring timing.
 
-**Rings.** 3-12 accounts, sharing some but not all of the four identity signals. Most sign up in a tight burst. About a quarter stagger over days/weeks. One txn, fast claim, fast withdraw, then quiet.
+**Rings.** 3-12 accounts sharing one to three of the four signals. A quarter stagger signups over three weeks. Each ring can also use any mix of these:
 
-About 10% of innocent clusters and CGNAT hubs (`FAST_WITHDRAWING_CLUSTER_FRACTION` in `config.py`) copy ring claim/withdraw/dormancy *and* signup timing, whole cluster, not per account. Otherwise the medians never look like rings and the task is too easy. Size and how many signal types they share stay honest.
+| tactic | share of rings | what it does |
+|---|---|---|
+| patient | 35% | claims and withdraws at the pace of a normal household |
+| active | 30% | keeps transacting so accounts don't look dormant |
+| bridged | 20% | one or two real users share a signal with the ring |
 
-```mermaid
-flowchart LR
-    subgraph ring [ring]
-        r1((a)) --- r2((b))
-        r1 --- r3((c))
-        r2 --- r3
-    end
-    subgraph house [innocent cluster]
-        h1((a)) --- h2((b))
-    end
-    subgraph cgnat [CGNAT hub]
-        c1((a)) --- c2((b))
-        c2 --- c3((c))
-        c3 --- c4((d))
-        c1 --- c3
-        c1 --- c4
-        c2 --- c4
-    end
-```
+<img src="docs/diagrams/population-graphs.png" alt="Identity graphs for a ring, an innocent cluster and a CGNAT hub" width="420">
 
-Same graph builder for all three. Rings share a subset of signals. Households share 1-2. CGNAT is one IP, lots of unrelated people.
+All the rates are in `config.py`.
 
 ## Architecture
 
+<img src="docs/diagrams/pipeline.png" alt="Pipeline from accounts to advisory API and audit log" width="420">
+
 **Identity graph.** Nodes are accounts. Edge if they share a signal. Connected components are the candidates. No special case for any population.
 
-**Cluster features.** Size, density, signal-type count, signup spread, single-txn fraction, median claim-to-withdraw hours, post-withdraw dormancy. Dataclass, not a dict.
+**Cluster features.** 4 structural (size, density, signal types, multi-signal edges) and 9 behavioral (signup spread, claim and withdrawal timing, activity, dormancy). Some use the interquartile range, so one real user bridged into a ring doesn't hide it.
 
-**Classifier.** Gradient boosting (LightGBM, or sklearn if LightGBM isn't there). Same trainer, two feature lists: structural only vs full.
+**Models.** Two small LightGBM models, structural-only and full-feature. No GNN: there are 13 features and a few hundred clusters, and a boosted tree is easier to audit.
 
-No GNN. We have a handful of features on a few hundred clusters. A boosted tree is enough and you can actually audit it.
+**Thresholds.** Each model gets its own cut, picked on validation to maximize net value under a daily review cap.
 
-**Thresholds.** Each model gets its own sweep on validation (0.05 to 0.95). Pick the cut that maxes recovered payout minus review cost, with a daily review cap. Saved in `models/threshold.json`. Eval uses each model's own cut.
+**Explanation.** LangChain chain: `prompt | llm.with_structured_output(RingFlagExplanation)`. Only flagged clusters go to the LLM, and it only writes the evidence. Cluster id, score and action are set in code. If the LLM fails, a rule-based explanation is used.
 
-**Explanation.** LangChain chain: `prompt | llm.with_structured_output(RingFlagExplanation)`. Features + score in, structured evidence out. If the LLM dies, a rule fallback runs and stderr says which path fired.
+**Actions.** Not flagged: `monitor`. Flagged: `manual_review`, or `auto_hold` when the full-feature score is 0.85 or higher. The API only recommends. It does not freeze anything.
 
-No LangGraph. The pipeline is a straight line. No agent loop to manage.
-
-**API.** `POST /evaluate` scores a batch and returns recommendations. It does not freeze anything. Decisions go to `audit_log.jsonl`.
-
-```mermaid
-flowchart LR
-    A[accounts + signals] --> B[identity graph]
-    B --> C[connected components]
-    C --> D[cluster features]
-    D --> E[full-feature model]
-    E --> F[model's own threshold]
-    F --> G{LangChain?}
-    G -->|ok| H[structured explanation]
-    G -->|fail| I[rule fallback]
-    H --> J[advisory API + audit log]
-    I --> J
-```
-
-## Ablation
-
-From `eval_harness/output/ablation_report.csv`:
-
-| model | overall_precision | overall_recall | innocent_cluster_false_positive_rate | cgnat_hub_false_positive_rate | ring_tight_burst_recall | ring_staggered_recall |
-|---|---|---|---|---|---|---|
-| structural_only | 0.6097560975609756 | 0.9615384615384616 | 0.4838709677419355 | 0.14285714285714285 | 1.0 | 0.875 |
-| full_feature | 0.9259259259259259 | 0.9615384615384616 | 0.06451612903225806 | 0.0 | 1.0 | 0.875 |
-
-On all-negative slices we report FPR (precision isn't defined). On all-positive ring subtypes we report recall.
-
-Structural-only: innocent FPR 0.4838709677419355, CGNAT FPR 0.14285714285714285. Full-feature: innocent FPR 0.06451612903225806, CGNAT FPR 0.0. Same overall recall 0.9615384615384616.
-
-```mermaid
-flowchart TB
-    F[cluster features] --> S[structural only<br/>size density signal types]
-    F --> U[full feature<br/>+ signup withdraw dormancy]
-    S --> SR[held-out<br/>precision 0.61  recall 0.96<br/>innocent FPR 0.48  CGNAT FPR 0.14]
-    U --> UR[held-out<br/>precision 0.93  recall 0.96<br/>innocent FPR 0.06  CGNAT FPR 0.00]
-```
-
-## PR curve
-
-![PR Curve](eval_harness/output/pr_curve.png)
-
-## Why recall wins the threshold
-
-`REVIEW_COST_PER_CLUSTER` is 50.0. `AVERAGE_RING_PAYOUT_LOSS` is 5000.0. That's 100:1. Missing a ring costs a hundred reviews. So the sweep picks a low cut: structural_only 0.12 (val recall 1.0, precision 0.6122448979591837), full_feature 0.05 (val recall 0.9666666666666667, precision 0.8787878787878788).
-
-```mermaid
-flowchart LR
-    M[missed ring] -->|5000| L[real UPI loss]
-    F[false positive] -->|50| R[one review]
-    L -.->|100 to 1| F
-```
-
-## What broke
-
-See `eval_harness/output/missed_clusters.txt`.
-
-Full-feature (threshold 0.0500) missed `comp_00020`, staggered. size 5, density 1.000000, signal_type_count 1, signup_time_spread_hours 237.044444, fraction_with_single_transaction 0.600000, median_hours_from_claim_to_withdrawal 0.716944, fraction_dormant_after_withdrawal 0.600000, risk_score 0.005250.
-
-Structural-only (threshold 0.1200) missed a different one, `comp_00025`, also staggered. size 6, density 1.000000, signal_type_count 1, signup_time_spread_hours 340.606389, fraction_with_single_transaction 0.666667, median_hours_from_claim_to_withdrawal 0.644722, fraction_dormant_after_withdrawal 0.666667, risk_score 0.110650.
-
-Both: one shared signal, signup spread over days, only partial dormancy. Staggered recall is 0.875 for both models. Tight-burst is 1.0. That's the known miss. Not hiding it.
-
-```mermaid
-flowchart LR
-    subgraph caught [caught]
-        TB[tight-burst recall 1.0]
-    end
-    subgraph miss [missed]
-        ST[staggered recall 0.875]
-        A[comp_00020 full-feature]
-        B[comp_00025 structural-only]
-        ST --- A
-        ST --- B
-    end
-```
-
-## API smoke test
-
-`POST /evaluate` on 12 held-out accounts (7 from `ring_0005`, 5 from `innocent_0000`) returned 200. Audit log had per-cluster risk_score, primary_evidence, recommended_action. LangChain did not run. Stderr, twice:
+## Net value
 
 ```
-explain_cluster path=rule_based fallback: OpenAIError: Missing credentials. Please pass an `api_key`, `workload_identity`, `admin_api_key`, or set the `OPENAI_API_KEY` or `OPENAI_ADMIN_KEY` environment variable.
+flagging a cluster = 500 x ring accounts - 100 x real accounts - 50 per review
 ```
 
-```mermaid
-sequenceDiagram
-    participant C as client
-    participant A as POST /evaluate
-    participant M as full-feature model
-    participant E as explainer
-    participant L as audit_log.jsonl
-    C->>A: 12 held-out accounts
-    A->>M: cluster features
-    M-->>A: risk scores
-    A->>E: explain_cluster
-    E-->>A: rule_based fallback
-    A->>L: per-cluster evidence
-    A-->>C: 200 advisory result
-```
+These rupee amounts are assumptions, not measured numbers. The ranking of combined over every baseline holds when the cost of bothering a real user goes from 0 to 200:
 
-## Repro
+| cost per real account (₹) | 0 | 50 | 100 | 200 |
+|---|---|---|---|---|
+| flag everything | 211k | 165k | 119k | 27k |
+| best single feature | 210k | 190k | 170k | 129k |
+| logistic regression | 205k | 192k | 178k | 150k |
+| combined | 212k | 205k | 198k | 183k |
 
-```bash
-bash run_all.sh
-```
+At zero cost, flagging everything is nearly as good. The model earns its place when false positives hurt.
 
-Seed 42 (`config.DEFAULT_SEED`). That rebuilds data, models, thresholds, `ablation_report.csv`, and `pr_curve.png`. Numbers here are from those files plus `python3 -m eval_harness.investigate_misses`.
+## Limits
+
+- **Synthetic data.** I wrote the generator, so these numbers show the method works on the patterns I planted. They don't predict performance on real traffic.
+- **CGNAT hubs.** Combined flags 26% of them, against 12% for full-feature. That is the main cost of the safety net.
+- **Staggered rings** are the weakest known slice, at 0.86 recall.
+- **Prevalence.** Rings are about 30% of clusters here. In production they would be much rarer, so precision would be lower.
+- **Thresholds** come from one validation split per seed and would need regular re-tuning.
+
+## API example
+
+`POST /evaluate` on 7 held-out accounts, shortened:
+
+| cluster | flagged by | score | action |
+|---|---|---|---|
+| ring, patient and active | both models | 0.98 | `auto_hold` |
+| household with ring-like timing | neither | 0.02 | `monitor` |
+
+The household withdrew in 0.38 hours, so the one-line rule would have flagged it and missed the ring.
+
+![Sequence of a POST /evaluate request](docs/diagrams/api-sequence.png)
+
+Each response includes `flagged_by` and `primary_evidence`. Decisions are appended to `audit_log.jsonl`.
+
+## Run it
 
 ```bash
 pip install -r requirements.txt
 bash run_all.sh
-python3 -m pytest tests/ -v
-python3 -m eval_harness.investigate_misses
+python3 -m pytest
 uvicorn api.main:app --host 0.0.0.0 --port 8000
 ```
 
-## Thanks:) 
+`run_all.sh` takes under a minute on a laptop. It rebuilds the data, models and thresholds for seed 42, then runs the 10-seed evaluation (seeds 1-10). Design choices were made on seeds 101-104, not on the reported ones.
+
+Set `OPENAI_API_KEY` to get LLM explanations. Without it, the API uses the rule-based ones.
+
+Everything in this README comes from `eval_harness/output/`:
+
+| file | contents |
+|---|---|
+| `multi_seed_summary.csv`, `multi_seed_results.csv` | results per detector, mean and per seed |
+| `unseen_tactics.csv` | recall on tactics hidden from training |
+| `cost_sensitivity.csv` | net value at different costs |
+| `ablation_report.csv`, `missed_clusters.txt` | seed 42: the saved models and the rings each one missed |
+
+Diagram sources are the `.mmd` files in `docs/diagrams/`. To re-render one:
+
+```bash
+npx -p @mermaid-js/mermaid-cli mmdc -i docs/diagrams/pipeline.mmd -o docs/diagrams/pipeline.png --size 1600 -b white
+```
+
+## Thanks:)

@@ -1,50 +1,47 @@
-import pandas as pd
 from typing import Dict
 
+import numpy as np
+import pandas as pd
+
+from modeling.costs import net_value
+
 # precision is meaningless on all-negative slices (innocent / cgnat) so we
-# report fpr there. recall is the useful number on all-positive ring subtypes.
+# report fpr there. recall is the useful number on all-positive ring slices.
+
+RING_SLICES = ("basic", "staggered", "patient", "active", "bridged", "patient_and_active")
 
 
-def overall_precision_recall(
-    predictions: pd.DataFrame,
-    ground_truth: pd.DataFrame,
-) -> Dict[str, float]:
-    merged = predictions.merge(ground_truth, on="cluster_component_id")
-    tp = (merged["flagged"] & merged["is_ring_cluster"]).sum()
-    fp = (merged["flagged"] & ~merged["is_ring_cluster"]).sum()
-    fn = (~merged["flagged"] & merged["is_ring_cluster"]).sum()
-
-    precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
-    recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
-
-    return {"precision": precision, "recall": recall}
-
-
-def segmented_false_positive_rate(
-    predictions: pd.DataFrame,
-    ground_truth: pd.DataFrame,
-    population_type: str,
-) -> float:
-    merged = predictions.merge(ground_truth, on="cluster_component_id")
-    segment = merged[merged["population_type"] == population_type]
-
-    if len(segment) == 0:
-        return 0.0
-
-    false_positives = segment["flagged"].sum()
-    return false_positives / len(segment)
+def ring_slice_mask(frame: pd.DataFrame, slice_name: str) -> np.ndarray:
+    is_ring = frame["is_ring_cluster"].astype(bool)
+    tactics = frame["ring_tactics"].fillna("")
+    if slice_name == "basic":
+        mask = (tactics == "none") & (frame["ring_subtype"] == "tight_burst")
+    elif slice_name == "staggered":
+        mask = frame["ring_subtype"] == "staggered"
+    elif slice_name == "patient_and_active":
+        mask = tactics.str.contains("patient") & tactics.str.contains("active")
+    else:
+        mask = tactics.str.contains(slice_name)
+    return (is_ring & mask).to_numpy()
 
 
-def segmented_recall(
-    predictions: pd.DataFrame,
-    ground_truth: pd.DataFrame,
-    ring_subtype: str,
-) -> float:
-    merged = predictions.merge(ground_truth, on="cluster_component_id")
-    segment = merged[merged["ring_subtype"] == ring_subtype]
+def _rate(flagged: np.ndarray, mask: np.ndarray) -> float:
+    return float(flagged[mask].mean()) if mask.any() else float("nan")
 
-    if len(segment) == 0:
-        return 0.0
 
-    true_positives = segment["flagged"].sum()
-    return true_positives / len(segment)
+def evaluate_flags(frame: pd.DataFrame, flagged) -> Dict[str, float]:
+    flagged = np.asarray(flagged, dtype=bool)
+    is_ring = frame["is_ring_cluster"].to_numpy(dtype=bool)
+    population = frame["population_type"].to_numpy()
+
+    result = {
+        "precision": _rate(is_ring, flagged),
+        "recall": _rate(flagged, is_ring),
+        "false_positives": int((flagged & ~is_ring).sum()),
+        "innocent_fpr": _rate(flagged, population == "innocent_cluster"),
+        "cgnat_fpr": _rate(flagged, population == "cgnat_hub"),
+        "net_value": net_value(frame, flagged),
+    }
+    for slice_name in RING_SLICES:
+        result[f"recall_{slice_name}"] = _rate(flagged, ring_slice_mask(frame, slice_name))
+    return result

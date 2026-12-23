@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
-from data_generation.identity_pool import IdentityPool
-from config import CGNAT_HUB_SIZE_RANGE, FAST_WITHDRAWING_CLUSTER_FRACTION
+from data_generation.identity_pool import IdentityPool, draw_legit_activity
+from config import CGNAT_HUB_SIZE_RANGE, FAST_WITHDRAWING_CLUSTER_FRACTION, LIGHT_USER_FRACTION
 from data_generation.ring_generator import (
     draw_ring_signup_subtype,
     draw_ring_signup_offset_hours,
@@ -61,7 +61,7 @@ def generate_cgnat_hubs(
                 else:
                     cashback_claimed = None
                     cashback_withdrawn = None
-                subsequent_activity = int(rng.integers(0, 80))
+                subsequent_activity = draw_legit_activity(rng, 80, LIGHT_USER_FRACTION)
 
             accounts.append({
                 "account_id": account_id,
@@ -79,6 +79,7 @@ def generate_cgnat_hubs(
                 "hub_id": hub_id,
                 "population_type": "cgnat_hub",
                 "ring_subtype": None,
+                "ring_tactics": None,
                 "is_ring_member": False,
             })
 
